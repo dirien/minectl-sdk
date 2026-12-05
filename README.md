@@ -9,6 +9,29 @@ SDK for every minectl product
 
 ## Breaking changes
 
+### v0.23.0
+
+- **Bedrock firewall**: Bedrock servers on Civo now get a TCP rule and a UDP rule on the configured server port instead of the fixed UDP range `19132-19133`.
+  - Port `19133` (the default Bedrock IPv6 port) is no longer opened on Civo for Bedrock
+  - Nukkit and PowerNukkit keep the old UDP range
+  - New helper `cloud.GameProtocols(edition)` with the constants `cloud.ProtocolTCP` and `cloud.ProtocolUDP` returns the protocols to open on the game port
+
+- **Bedrock `server.properties`**: The rendered file now includes `server-udp-ports=<server port>` by default.
+  - A `server-udp-ports` value that you set yourself is kept
+
+### v0.22.0
+
+- **Renamed exported identifiers**:
+  - `template.TemplateName` changed to `template.Name`. `GetTemplateCloudConfigName` and `GetTemplateBashName` now return `template.Name`
+  - `model.PROVIDER_*` constants changed to CamelCase, for example `model.PROVIDER_HETZNER` to `model.ProviderHetzner` and `model.PROVIDER_GCE` to `model.ProviderGce`
+
+- **GCE**: The credential struct JSON tags changed from snake_case to camelCase.
+  - `project_id` changed to `projectId`
+  - `client_email` changed to `clientEmail`
+  - `client_id` changed to `clientId`
+
+- **Go version**: The minimum Go version is now 1.25.10. Go 1.24 is no longer supported.
+
 ### v0.21.0
 
 - **GCE**: Refactored authentication to use Application Default Credentials (ADC) instead of JSON keyfile.
