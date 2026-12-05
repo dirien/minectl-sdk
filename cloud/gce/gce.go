@@ -268,6 +268,13 @@ func (g *GCE) CreateServer(args automation.ServerArgs) (*automation.ResourceResu
 		Direction:    "INGRESS",
 		TargetTags:   []string{common.InstanceTag},
 	}
+	if args.MinecraftResource.GetEdition() == "bedrock" {
+		// Bedrock NetherNet uses UDP for gameplay on the server port.
+		firewallRule.Allowed = append(firewallRule.Allowed, &compute.FirewallAllowed{
+			IPProtocol: "udp",
+			Ports:      []string{strconv.Itoa(args.MinecraftResource.GetPort())},
+		})
+	}
 	_, err = g.client.Firewalls.Insert(g.projectID, firewallRule).Context(context.Background()).Do()
 	if err != nil {
 		return nil, err

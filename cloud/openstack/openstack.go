@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -184,21 +185,17 @@ func (o *OpenStack) CreateServer(args automation.ServerArgs) (*automation.Resour
 	if err != nil {
 		return nil, err
 	}
-	if args.MinecraftResource.GetEdition() == "bedrock" || args.MinecraftResource.GetEdition() == "nukkit" || args.MinecraftResource.GetEdition() == "powernukkit" {
-		err = o.createSecurityGroup(ctx, group, args.MinecraftResource.GetPort(), "UDP")
+	protocols := cloud.GameProtocols(args.MinecraftResource.GetEdition())
+	for _, protocol := range protocols {
+		err = o.createSecurityGroup(ctx, group, args.MinecraftResource.GetPort(), strings.ToUpper(protocol))
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		err = o.createSecurityGroup(ctx, group, args.MinecraftResource.GetPort(), "TCP")
+	}
+	if !slices.Contains(protocols, cloud.ProtocolUDP) && args.MinecraftResource.HasRCON() {
+		err = o.createSecurityGroup(ctx, group, args.MinecraftResource.GetRCONPort(), "TCP")
 		if err != nil {
 			return nil, err
-		}
-		if args.MinecraftResource.HasRCON() {
-			err = o.createSecurityGroup(ctx, group, args.MinecraftResource.GetRCONPort(), "TCP")
-			if err != nil {
-				return nil, err
-			}
 		}
 	}
 

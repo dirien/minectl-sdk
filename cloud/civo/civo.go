@@ -4,6 +4,8 @@ package civo
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,8 @@ import (
 	"github.com/dirien/minectl-sdk/update"
 	"go.uber.org/zap"
 )
+
+const editionBedrock = "bedrock"
 
 // Civo implements the Automation interface for Civo.
 type Civo struct {
@@ -86,7 +90,7 @@ func (c *Civo) CreateServer(args automation.ServerArgs) (*automation.ResourceRes
 	}
 	zap.S().Infow("Civo create instance", "instance", instance)
 
-	if args.MinecraftResource.GetEdition() == "bedrock" || args.MinecraftResource.GetEdition() == "nukkit" || args.MinecraftResource.GetEdition() == "powernukkit" {
+	if needsFirewall(args.MinecraftResource.GetEdition()) {
 		createRule := true
 
 		firewallConfig := civogo.FirewallConfig{
@@ -94,17 +98,7 @@ func (c *Civo) CreateServer(args automation.ServerArgs) (*automation.ResourceRes
 			Region:      c.client.Region,
 			NetworkID:   network.ID,
 			CreateRules: &createRule,
-			Rules: []civogo.FirewallRule{
-				{
-					Protocol:  "udp",
-					StartPort: "19132",
-					EndPort:   "19133",
-					Cidr: []string{
-						"0.0.0.0/0",
-					},
-					Label: "Minecraft Bedrock UDP",
-				},
-			},
+			Rules:       firewallRules(args.MinecraftResource.GetEdition(), args.MinecraftResource.GetPort()),
 		}
 
 		firewall, err := c.client.NewFirewall(&firewallConfig)
@@ -152,6 +146,40 @@ func (c *Civo) CreateServer(args automation.ServerArgs) (*automation.ResourceRes
 	}, err
 }
 
+// needsFirewall reports whether the edition gets a custom Civo firewall.
+// Create and delete use it, so they stay in sync.
+func needsFirewall(edition string) bool {
+	return slices.Contains(cloud.GameProtocols(edition), cloud.ProtocolUDP)
+}
+
+// firewallRules returns the Civo firewall rules for the game port.
+// Bedrock needs TCP and UDP on the server port for NetherNet. Nukkit and
+// PowerNukkit keep their RakNet UDP range.
+func firewallRules(edition string, port int) []civogo.FirewallRule {
+	if edition != editionBedrock {
+		return []civogo.FirewallRule{
+			{
+				Protocol:  cloud.ProtocolUDP,
+				StartPort: "19132",
+				EndPort:   "19133",
+				Cidr:      []string{"0.0.0.0/0"},
+				Label:     "Minecraft Bedrock UDP",
+			},
+		}
+	}
+	rules := make([]civogo.FirewallRule, 0, 2)
+	for _, protocol := range cloud.GameProtocols(edition) {
+		rules = append(rules, civogo.FirewallRule{
+			Protocol:  protocol,
+			StartPort: strconv.Itoa(port),
+			EndPort:   strconv.Itoa(port),
+			Cidr:      []string{"0.0.0.0/0"},
+			Label:     "Minecraft Bedrock " + strings.ToUpper(protocol),
+		})
+	}
+	return rules
+}
+
 // DeleteServer deletes a Minecraft server on Civo.
 func (c *Civo) DeleteServer(id string, args automation.ServerArgs) error {
 	_, err := c.client.DeleteInstance(id)
@@ -168,7 +196,7 @@ func (c *Civo) DeleteServer(id string, args automation.ServerArgs) error {
 		return err
 	}
 	zap.S().Infow("Civo delete ssh key", "pubKeyFile", pubKeyFile)
-	if args.MinecraftResource.GetEdition() == "bedrock" || args.MinecraftResource.GetEdition() == "nukkit" || args.MinecraftResource.GetEdition() == "powernukkit" {
+	if needsFirewall(args.MinecraftResource.GetEdition()) {
 		firewall, err := c.client.FindFirewall(fmt.Sprintf("%s-fw", args.MinecraftResource.GetName()))
 		if err != nil {
 			return err

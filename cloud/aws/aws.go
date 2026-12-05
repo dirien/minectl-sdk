@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,27 +135,21 @@ func addBlockDevice(volumeSize int) []types.BlockDeviceMapping {
 
 func (a *Aws) addNetworkInterfaces(ctx context.Context, vpc *ec2.CreateVpcOutput, args automation.ServerArgs, subnetID *string) ([]types.InstanceNetworkInterfaceSpecification, error) {
 	var secGroups []string
-	var groupID *string
-	var err error
-	if args.MinecraftResource.GetEdition() == "bedrock" || args.MinecraftResource.GetEdition() == "nukkit" || args.MinecraftResource.GetEdition() == "powernukkit" {
-		groupID, err = a.createEC2SecurityGroup(ctx, vpc.Vpc.VpcId, "udp", args.MinecraftResource.GetPort())
+	protocols := cloud.GameProtocols(args.MinecraftResource.GetEdition())
+	for _, protocol := range protocols {
+		groupID, err := a.createEC2SecurityGroup(ctx, vpc.Vpc.VpcId, protocol, args.MinecraftResource.GetPort())
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		groupID, err = a.createEC2SecurityGroup(ctx, vpc.Vpc.VpcId, "tcp", args.MinecraftResource.GetPort())
-		if err != nil {
-			return nil, err
-		}
-		if args.MinecraftResource.HasRCON() {
-			rconID, err := a.createEC2SecurityGroup(ctx, vpc.Vpc.VpcId, "tcp", args.MinecraftResource.GetRCONPort())
-			if err != nil {
-				return nil, err
-			}
-			secGroups = append(secGroups, *rconID)
-		}
+		secGroups = append(secGroups, *groupID)
 	}
-	secGroups = append(secGroups, *groupID)
+	if !slices.Contains(protocols, cloud.ProtocolUDP) && args.MinecraftResource.HasRCON() {
+		rconID, err := a.createEC2SecurityGroup(ctx, vpc.Vpc.VpcId, cloud.ProtocolTCP, args.MinecraftResource.GetRCONPort())
+		if err != nil {
+			return nil, err
+		}
+		secGroups = append(secGroups, *rconID)
+	}
 	if args.MinecraftResource.HasMonitoring() {
 		promGroupID, err := a.createEC2SecurityGroup(ctx, vpc.Vpc.VpcId, "tcp", 9090)
 		if err != nil {
