@@ -1,13 +1,13 @@
 <!-- FOR AI AGENTS - Human readability is a side effect, not a goal -->
 <!-- Managed by agent: keep sections and order; edit content, not structure -->
-<!-- Last updated: 2026-03-21 -->
+<!-- Last updated: 2026-12-05 -->
 
 # AGENTS.md
 
 **Precedence:** the **closest `AGENTS.md`** to the files you're changing wins. Root holds global defaults only.
 
 ## Commands
-> Source: go.mod, .golangci.yaml, CLAUDE.md
+> Source: go.mod, .golangci.yaml
 
 | Task | Command | ~Time |
 |------|---------|-------|
@@ -60,7 +60,7 @@
 ├── update/              # Remote server ops via SSH (update, file transfer, commands)
 │   └── server.go
 ├── .golangci.yaml       # Linter config (tagliatelle, forbidigo, gosec, etc.)
-├── go.mod               # Go 1.24.9
+├── go.mod               # Go 1.25.10
 └── CONTRIBUTING.md      # DCO sign-off required
 ```
 
