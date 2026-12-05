@@ -21,9 +21,8 @@ type Template struct {
 
 type templateValues struct {
 	*model.MinecraftResource
-	Mount        string
-	SSHPublicKey string
-	Properties   []string
+	Mount      string
+	Properties []string
 	// PublicIPScript is the Bedrock start script that resolves the
 	// <public_ip> placeholder in server-udp-ports. It is empty when the
 	// server does not need the script.
@@ -69,9 +68,8 @@ func (t *Template) DoUpdate(model *model.MinecraftResource, args *CreateUpdateTe
 
 // CreateUpdateTemplateArgs contains arguments for template execution.
 type CreateUpdateTemplateArgs struct {
-	Mount        string
-	SSHPublicKey string
-	Name         Name
+	Mount string
+	Name  Name
 }
 
 // GetTemplate executes the named template with the given model.
@@ -83,7 +81,6 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 	t.Values.PublicIPScript = publicIPScript(model.GetEdition(), t.Values.Properties)
 
 	t.Values.Mount = args.Mount
-	t.Values.SSHPublicKey = args.SSHPublicKey
 
 	err := t.Template.ExecuteTemplate(&buff, string(args.Name), t.Values)
 	if err != nil {

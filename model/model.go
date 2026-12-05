@@ -241,5 +241,4 @@ const (
 	ProviderVexxhost     = "vexxhost"
 	ProviderFuga         = "fuga"
 	ProviderExoscale     = "exoscale"
-	ProviderMultipass    = "multipass"
 )
