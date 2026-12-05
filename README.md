@@ -22,7 +22,10 @@ SDK for every minectl product
   - The placeholder is resolved on the server before every start. The script `/usr/local/bin/minectl-bedrock-public-ip` runs as `ExecStartPre` of `minecraft.service` and writes the result to `server.properties`
   - **External dependency**: The script gets the public IPv4 address from third-party services. It sends one outbound HTTPS request per start, first to `https://api.ipify.org` and then to `https://checkip.amazonaws.com` if the first one fails. Each request has a 5 second timeout
   - To use other services, set `MINECTL_PUBLIC_IP_URLS` to a space-separated list of URLs that return the plain IPv4 address, for example with a systemd drop-in: `Environment="MINECTL_PUBLIC_IP_URLS=http://169.254.169.254/latest/meta-data/public-ipv4"`
+  - When every service fails, the script waits and tries again, up to 6 rounds 5 seconds apart. This covers a reboot where the network is not fully up yet. `MINECTL_PUBLIC_IP_ROUNDS` and `MINECTL_PUBLIC_IP_RETRY_DELAY` override the round count and the delay in seconds. With the script, `minecraft.service` waits for `network-online.target` and sets `TimeoutStartSec=180`; raise it with a drop-in if you raise the retry settings
   - If no lookup returns an IPv4 address, the script drops the placeholder, logs a warning, and starts the server with `server-udp-ports=<server port>:<server port>`
+  - The lookup returns the address that the server uses for outgoing traffic. This matches the player-facing IP on every cloud provider that minectl creates. With a separate NAT gateway or egress IP, set `server-udp-ports` yourself
+  - **Multipass** keeps the old default `server-udp-ports=<server port>` with no start script, because the lookup would return the public IP of the local router. A `<public_ip>` placeholder that you set yourself is still resolved
 
 ### v0.22.0
 

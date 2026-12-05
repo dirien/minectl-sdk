@@ -28,6 +28,10 @@ Description=Minecraft Server
 Documentation=https://www.minecraft.net/en-us/download/server
 DefaultDependencies=no
 After=network.target
+{{- if .PublicIPScript }}
+Wants=network-online.target
+After=network-online.target
+{{- end }}
 
 [Service]
 WorkingDirectory=/minecraft
@@ -37,6 +41,7 @@ ExecStart=/usr/bin/java -Xmx{{.Spec.Minecraft.Java.Xmx}} -Xms{{.Spec.Minecraft.J
 {{- else if eq .Spec.Minecraft.Edition "bedrock" }}
 {{- if .PublicIPScript }}
 ExecStartPre=/usr/local/bin/minectl-bedrock-public-ip
+TimeoutStartSec={{ .PublicIPStartTimeout }}
 {{- end }}
 ExecStart=/bin/sh -c "LD_LIBRARY_PATH=. ./bedrock_server"
 {{- else if eq .Spec.Minecraft.Edition "forge" }}

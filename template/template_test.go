@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -271,18 +272,23 @@ func TestServerUDPPorts(t *testing.T) {
 		{"CloudInit", cloudInitTmpl, TemplateCloudConfig},
 	}
 
+	const defaultUDPPorts = "server-udp-ports=<public_ip>:19132:19132"
+
 	tests := []struct {
 		name       string
 		resource   *model.MinecraftResource
 		want       string
 		wantScript bool
 	}{
-		{"BedrockDefault", &bedrock, "server-udp-ports=<public_ip>:19132:19132", true},
+		{"BedrockDefault", &bedrock, defaultUDPPorts, true},
 		{"BedrockUserPlaceholder", bedrockWithProperty("server-udp-ports=<public_ip>:19140:19140"), "server-udp-ports=<public_ip>:19140:19140", true},
 		{"BedrockUserLiteralIP", bedrockWithProperty("server-udp-ports=54.93.173.17:19132:19132"), "server-udp-ports=54.93.173.17:19132:19132", false},
 		{"BedrockUserPort", bedrockWithProperty("server-udp-ports=19140"), "server-udp-ports=19140", false},
 		{"BedrockUserUnsafeDollar", bedrockWithProperty("server-udp-ports=<public_ip>:$PORT:19132"), "server-udp-ports=<public_ip>:$PORT:19132", false},
 		{"BedrockUserUnsafeSpace", bedrockWithProperty("server-udp-ports=<public_ip>:19132 :19132"), "server-udp-ports=<public_ip>:19132 :19132", false},
+		{"BedrockMultipassDefault", bedrockOnCloud("multipass", ""), "server-udp-ports=19132", false},
+		{"BedrockMultipassUserPlaceholder", bedrockOnCloud("multipass", defaultUDPPorts), defaultUDPPorts, true},
+		{"BedrockAWSDefault", bedrockOnCloud("aws", ""), defaultUDPPorts, true},
 		{"Java", &java, "", false},
 		{"Nukkit", &nukkit, "", false},
 		{"PowerNukkit", &powerNukkit, "", false},
@@ -296,9 +302,13 @@ func TestServerUDPPorts(t *testing.T) {
 				if tt.wantScript {
 					assert.Contains(t, got, "ExecStartPre=/usr/local/bin/minectl-bedrock-public-ip\n")
 					assert.Contains(t, got, "RAW=\""+strings.TrimPrefix(tt.want, "server-udp-ports=")+"\"\n")
+					assert.Contains(t, got, "Wants=network-online.target\n")
+					assert.Contains(t, got, "After=network-online.target\n")
+					assert.Contains(t, got, "TimeoutStartSec=180\n")
 				} else {
 					assert.NotContains(t, got, "minectl-bedrock-public-ip")
 					assert.NotContains(t, got, "ExecStartPre")
+					assert.NotContains(t, got, "TimeoutStartSec")
 				}
 				if tt.want == "" {
 					assert.NotContains(t, got, "server-udp-ports")
@@ -318,6 +328,17 @@ func TestServerUDPPorts(t *testing.T) {
 func bedrockWithProperty(line string) *model.MinecraftResource {
 	r := makeBedrockResource("1.26.66.1", false)
 	r.Spec.Minecraft.Properties += line + "\n"
+	return &r
+}
+
+// bedrockOnCloud returns a Bedrock resource on the given cloud, with an
+// optional extra property line.
+func bedrockOnCloud(cloud, line string) *model.MinecraftResource {
+	r := makeBedrockResource("1.26.66.1", false)
+	r.Spec.Server.Cloud = cloud
+	if line != "" {
+		r.Spec.Minecraft.Properties += line + "\n"
+	}
 	return &r
 }
 
@@ -345,20 +366,25 @@ func TestPublicIPScript(t *testing.T) {
 		ipify      string // stub output for api.ipify.org, empty means failure
 		checkip    string // stub output for checkip.amazonaws.com, empty means failure
 		urls       string // MINECTL_PUBLIC_IP_URLS, empty means unset
+		failFirst  int    // number of curl calls that fail before the stubs answer
+		rounds     string // MINECTL_PUBLIC_IP_ROUNDS, empty means unset
 		properties string
 		want       string // properties file after the run
 		wantValue  string // logged server-udp-ports value
 		warning    bool
 	}{
-		{"FirstLookup", stubIP, stubFallbackIP, "", "level-name=x\n" + udp(placeholder) + "view-distance=10\n", "level-name=x\n" + udp(stubIP+ports) + "view-distance=10\n", stubIP + ports, false},
-		{"Fallback", "", stubFallbackIP + "\n", "", udp(defaultPorts), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
-		{"FallbackAfterInvalid", "<html>error</html>", stubFallbackIP, "", udp("1.2.3.4" + ports), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
-		{"BothFail", "", "", "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
-		{"BothInvalid", "999.1.1.1", "not-an-ip", "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
-		{"MissingLine", stubIP, "", "", "level-name=x\n", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
-		{"OverrideURLs", stubIP, stubFallbackIP, "https://custom.example/ip https://checkip.amazonaws.com", udp(placeholder), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
-		{"OverrideURLsAllFail", stubIP, "", "https://custom.example/ip", udp(placeholder), udp(defaultPorts), defaultPorts, true},
-		{"MissingLineNoTrailingNewline", stubIP, "", "", "level-name=x", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
+		{"FirstLookup", stubIP, stubFallbackIP, "", 0, "", "level-name=x\n" + udp(placeholder) + "view-distance=10\n", "level-name=x\n" + udp(stubIP+ports) + "view-distance=10\n", stubIP + ports, false},
+		{"Fallback", "", stubFallbackIP + "\n", "", 0, "", udp(defaultPorts), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"FallbackAfterInvalid", "<html>error</html>", stubFallbackIP, "", 0, "", udp("1.2.3.4" + ports), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"BothFail", "", "", "", 0, "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"BothInvalid", "999.1.1.1", "not-an-ip", "", 0, "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"MissingLine", stubIP, "", "", 0, "", "level-name=x\n", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
+		{"OverrideURLs", stubIP, stubFallbackIP, "https://custom.example/ip https://checkip.amazonaws.com", 0, "", udp(placeholder), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"OverrideURLsAllFail", stubIP, "", "https://custom.example/ip", 0, "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"RetryAfterNetworkUp", stubIP, stubFallbackIP, "", 4, "", udp(placeholder), udp(stubIP + ports), stubIP + ports, false},
+		{"RetryAllRoundsFail", stubIP, stubFallbackIP, "", 6, "3", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"RetryInvalidRounds", stubIP, stubFallbackIP, "", 12, "x", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"MissingLineNoTrailingNewline", stubIP, "", "", 0, "", "level-name=x", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
 	}
 
 	for _, tt := range tests {
@@ -368,7 +394,11 @@ func TestPublicIPScript(t *testing.T) {
 			require.NoError(t, os.Mkdir(binDir, 0o755)) //nolint:gosec // test directory for the curl stub
 			writeStub(t, binDir, "ipify", tt.ipify)
 			writeStub(t, binDir, "checkip", tt.checkip)
+			failCount := filepath.Join(binDir, "fail-count")
+			writeStub(t, binDir, "fail-count", strconv.Itoa(tt.failFirst))
 			curl := "#!/bin/sh\n" +
+				"n=$(cat \"" + failCount + "\")\n" +
+				"if [ \"$n\" -gt 0 ]; then echo $((n - 1)) >\"" + failCount + "\"; exit 6; fi\n" +
 				"for a in \"$@\"; do url=\"$a\"; done\n" +
 				"case \"$url\" in\n" +
 				"*api.ipify.org*) f=\"" + binDir + "/ipify\" ;;\n" +
@@ -388,7 +418,11 @@ func TestPublicIPScript(t *testing.T) {
 			cmd.Env = append(os.Environ(),
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"MINECTL_SERVER_PROPERTIES="+props,
+				"MINECTL_PUBLIC_IP_RETRY_DELAY=0",
 			)
+			if tt.rounds != "" {
+				cmd.Env = append(cmd.Env, "MINECTL_PUBLIC_IP_ROUNDS="+tt.rounds)
+			}
 			if tt.urls != "" {
 				cmd.Env = append(cmd.Env, "MINECTL_PUBLIC_IP_URLS="+tt.urls)
 			}
@@ -402,9 +436,15 @@ func TestPublicIPScript(t *testing.T) {
 			assert.Equal(t, tt.want, string(got))
 
 			assert.Equal(t, "minectl: server-udp-ports="+tt.wantValue+"\n", stdout.String())
-			if tt.warning {
+			if tt.failFirst > 0 {
+				assert.Contains(t, stderr.String(), "retrying in 0s")
+			}
+			switch {
+			case tt.warning:
 				assert.Contains(t, stderr.String(), "warning")
-			} else {
+			case tt.failFirst > 0:
+				assert.NotContains(t, stderr.String(), "warning")
+			default:
 				assert.Empty(t, stderr.String())
 			}
 		})

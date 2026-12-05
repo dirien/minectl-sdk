@@ -21,16 +21,33 @@ lookup() {
 is_ipv4() {
   printf "%s\n" "$1" | grep -Eq "^${OCTET}(\.${OCTET}){3}\$"
 }
+ROUNDS="${MINECTL_PUBLIC_IP_ROUNDS:-6}"
+case "$ROUNDS" in
+  "" | *[!0-9]*) ROUNDS=6 ;;
+esac
+DELAY="${MINECTL_PUBLIC_IP_RETRY_DELAY:-5}"
+case "$DELAY" in
+  "" | *[!0-9]*) DELAY=5 ;;
+esac
 IP=""
-set -f
-for URL in ${MINECTL_PUBLIC_IP_URLS:-https://api.ipify.org https://checkip.amazonaws.com}; do
-  IP=$(lookup "$URL")
-  if is_ipv4 "$IP"; then
+ROUND=1
+while :; do
+  set -f
+  for URL in ${MINECTL_PUBLIC_IP_URLS:-https://api.ipify.org https://checkip.amazonaws.com}; do
+    IP=$(lookup "$URL")
+    if is_ipv4 "$IP"; then
+      break
+    fi
+    IP=""
+  done
+  set +f
+  if is_ipv4 "$IP" || [ "$ROUND" -ge "$ROUNDS" ]; then
     break
   fi
-  IP=""
+  echo "minectl: cannot resolve the public IPv4 address (round ${ROUND}/${ROUNDS}), retrying in ${DELAY}s" >&2
+  ROUND=$((ROUND + 1))
+  sleep "$DELAY"
 done
-set +f
 if is_ipv4 "$IP"; then
   VALUE=$(printf "%s\n" "$RAW" | sed "s|<public_ip>|${IP}|g")
 else
@@ -57,11 +74,14 @@ Description=Minecraft Server
 Documentation=https://www.minecraft.net/en-us/download/server
 DefaultDependencies=no
 After=network.target
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 WorkingDirectory=/minecraft
 Type=simple
 ExecStartPre=/usr/local/bin/minectl-bedrock-public-ip
+TimeoutStartSec=180
 ExecStart=/bin/sh -c "LD_LIBRARY_PATH=. ./bedrock_server"
 Restart=on-failure
 RestartSec=5

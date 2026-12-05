@@ -106,10 +106,16 @@ const publicIPPlaceholder = "<public_ip>"
 // unless the user already set server-udp-ports. Without this key, the server
 // picks random UDP ports that no firewall rule opens. The default value
 // advertises the public IP, so clients can join on clouds that NAT it.
+// Multipass keeps the plain port: the VM IP is on the interface, and the
+// public IP of a local VM is the IP of the router, which LAN clients cannot
+// reach without hairpin NAT.
 func serverProperties(m *model.MinecraftResource) []string {
 	properties := strings.Split(m.GetProperties(), "\n")
 	if m.GetEdition() != "bedrock" || hasProperty(properties, serverUDPPortsKey) {
 		return properties
+	}
+	if m.GetCloud() == model.ProviderMultipass {
+		return append(properties, fmt.Sprintf("%s=%d", serverUDPPortsKey, m.GetPort()))
 	}
 	return append(properties, fmt.Sprintf("%s=%s:%d:%d", serverUDPPortsKey, publicIPPlaceholder, m.GetPort(), m.GetPort()))
 }
@@ -139,7 +145,10 @@ func propertyValue(properties []string, key string) (string, bool) {
 // placeholder in RAW and writes the result to server-udp-ports in
 // server.properties. It asks the services in MINECTL_PUBLIC_IP_URLS (a
 // space-separated list, default api.ipify.org then checkip.amazonaws.com)
-// in order, with a 5 second timeout each. When every lookup fails,
+// in order, with a 5 second timeout each. When every service fails, it
+// waits MINECTL_PUBLIC_IP_RETRY_DELAY seconds (default 5) and tries again,
+// up to MINECTL_PUBLIC_IP_ROUNDS rounds (default 6). The retries cover a
+// reboot where the network is not fully up yet. When every round fails,
 // it drops the placeholder and keeps the port mapping, so the server still
 // starts. The script must not contain single quotes, and the bash template
 // writes it with a quoted heredoc so that $ is not expanded.
@@ -152,16 +161,33 @@ lookup() {
 is_ipv4() {
   printf "%s\n" "$1" | grep -Eq "^${OCTET}(\.${OCTET}){3}\$"
 }
+ROUNDS="${MINECTL_PUBLIC_IP_ROUNDS:-6}"
+case "$ROUNDS" in
+  "" | *[!0-9]*) ROUNDS=6 ;;
+esac
+DELAY="${MINECTL_PUBLIC_IP_RETRY_DELAY:-5}"
+case "$DELAY" in
+  "" | *[!0-9]*) DELAY=5 ;;
+esac
 IP=""
-set -f
-for URL in ${MINECTL_PUBLIC_IP_URLS:-https://api.ipify.org https://checkip.amazonaws.com}; do
-  IP=$(lookup "$URL")
-  if is_ipv4 "$IP"; then
+ROUND=1
+while :; do
+  set -f
+  for URL in ${MINECTL_PUBLIC_IP_URLS:-https://api.ipify.org https://checkip.amazonaws.com}; do
+    IP=$(lookup "$URL")
+    if is_ipv4 "$IP"; then
+      break
+    fi
+    IP=""
+  done
+  set +f
+  if is_ipv4 "$IP" || [ "$ROUND" -ge "$ROUNDS" ]; then
     break
   fi
-  IP=""
+  echo "minectl: cannot resolve the public IPv4 address (round ${ROUND}/${ROUNDS}), retrying in ${DELAY}s" >&2
+  ROUND=$((ROUND + 1))
+  sleep "$DELAY"
 done
-set +f
 if is_ipv4 "$IP"; then
   VALUE=$(printf "%s\n" "$RAW" | sed "s|<public_ip>|${IP}|g")
 else
@@ -181,6 +207,16 @@ fi
 echo "minectl: ${KEY}=${VALUE}"
 exit 0
 `
+
+// publicIPStartTimeout is the TimeoutStartSec of the Bedrock service when it
+// runs the start script. The default lookup worst case is 6 rounds of two
+// 5 second requests plus 5 waits of 5 seconds, so 85 seconds.
+const publicIPStartTimeout = 180
+
+// PublicIPStartTimeout returns the TimeoutStartSec value for the templates.
+func (*templateValues) PublicIPStartTimeout() int {
+	return publicIPStartTimeout
+}
 
 // publicIPScript returns the script that resolves the <public_ip> placeholder
 // in server-udp-ports, or an empty string. It returns the script only for
