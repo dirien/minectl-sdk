@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dirien/minectl-sdk/model"
@@ -245,6 +246,98 @@ func TestInstallStepChecks(t *testing.T) {
 			if tt.isBash {
 				assert.NotContains(t, got, "'")
 			}
+		})
+	}
+}
+
+// TestBedrockTransportDefault verifies that Bedrock servers get
+// transport=raknet in server.properties when the user did not set a transport.
+// Bedrock 1.26.x defaults to nethernet, which does not accept RakNet clients
+// on the server port. A transport set by the user must always win.
+func TestBedrockTransportDefault(t *testing.T) {
+	const nethernet = "transport=nethernet"
+	withProperties := func(r model.MinecraftResource, properties string) *model.MinecraftResource {
+		r.Spec.Minecraft.Properties = properties
+		return &r
+	}
+
+	tests := []struct {
+		name     string
+		resource *model.MinecraftResource
+		want     string
+		count    int
+	}{
+		{"BedrockWithoutTransport", &bedrock, defaultBedrockTransport, 1},
+		{"BedrockWithNethernet", withProperties(bedrock, "level-seed=minectlrocks\n"+nethernet+"\n"), nethernet, 1},
+		{"BedrockWithRaknet", withProperties(bedrock, defaultBedrockTransport+"\nlevel-seed=minectlrocks\n"), defaultBedrockTransport, 1},
+		{"BedrockWithSpacedTransport", withProperties(bedrock, "transport = nethernet"), "transport = nethernet", 1},
+		{"Java", &java, "", 0},
+	}
+
+	renderers := []struct {
+		name string
+		new  func() (*Template, error)
+		tmpl Name
+	}{
+		{"Bash", NewTemplateBash, TemplateBash},
+		{"CloudInit", NewTemplateCloudConfig, TemplateCloudConfig},
+	}
+
+	for _, r := range renderers {
+		tmpl, err := r.new()
+		require.NoError(t, err)
+		for _, tt := range tests {
+			t.Run(r.name+"/"+tt.name, func(t *testing.T) {
+				got, err := tmpl.GetTemplate(tt.resource, &CreateUpdateTemplateArgs{Name: r.tmpl})
+				require.NoError(t, err)
+
+				transportLines := 0
+				for _, line := range strings.Split(got, "\n") {
+					if strings.HasPrefix(strings.TrimSpace(line), "transport") {
+						transportLines++
+					}
+				}
+				assert.Equal(t, tt.count, transportLines)
+				if tt.want != "" {
+					assert.Contains(t, got, tt.want)
+				}
+				if tt.want != defaultBedrockTransport {
+					assert.NotContains(t, got, defaultBedrockTransport)
+				}
+			})
+		}
+	}
+}
+
+func TestServerProperties(t *testing.T) {
+	const (
+		property  = "a=1\n"
+		nethernet = "transport=nethernet"
+	)
+	tests := []struct {
+		name       string
+		edition    string
+		properties string
+		want       string
+	}{
+		{"BedrockEmpty", bedrockEdition, "", defaultBedrockTransport},
+		{"BedrockTrailingNewline", bedrockEdition, property, property + defaultBedrockTransport + "\n"},
+		{"BedrockNoTrailingNewline", bedrockEdition, "a=1", property + defaultBedrockTransport},
+		{"BedrockCommentedTransport", bedrockEdition, "# " + nethernet + "\n", "# " + nethernet + "\n" + defaultBedrockTransport + "\n"},
+		{"BedrockTransportSet", bedrockEdition, nethernet, nethernet},
+		{"BedrockSimilarKey", bedrockEdition, "transport-mode=x", "transport-mode=x\n" + defaultBedrockTransport},
+		{"JavaUnchanged", "java", property, property},
+		{"NukkitUnchanged", "nukkit", "", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &model.MinecraftResource{Spec: model.Spec{Minecraft: model.Minecraft{
+				Edition:    tt.edition,
+				Properties: tt.properties,
+			}}}
+			assert.Equal(t, tt.want, serverProperties(m))
+			assert.Equal(t, tt.properties, m.Spec.Minecraft.Properties)
 		})
 	}
 }

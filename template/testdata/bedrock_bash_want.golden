@@ -5,6 +5,7 @@ server-port=19132
 level-seed=minectlrocks
 view-distance=10
 enable-jmx-monitoring=false
+transport=raknet
 
 EOF
 tee /tmp/prometheus.yml <<EOF

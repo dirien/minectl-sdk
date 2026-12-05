@@ -22,8 +22,17 @@ type templateValues struct {
 	*model.MinecraftResource
 	Mount        string
 	SSHPublicKey string
-	Properties   []string
+	// Properties holds the rendered server.properties split into lines.
+	Properties []string
+	// ServerProperties holds the rendered server.properties as one string.
+	ServerProperties string
 }
+
+const (
+	bedrockEdition          = "bedrock"
+	transportProperty       = "transport"
+	defaultBedrockTransport = transportProperty + "=raknet"
+)
 
 // Name represents the name of a template.
 type Name string
@@ -74,7 +83,9 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 	var buff bytes.Buffer
 
 	t.Values.MinecraftResource = model
-	t.Values.Properties = strings.Split(model.GetProperties(), "\n")
+	properties := serverProperties(model)
+	t.Values.ServerProperties = properties
+	t.Values.Properties = strings.Split(properties, "\n")
 
 	t.Values.Mount = args.Mount
 	t.Values.SSHPublicKey = args.SSHPublicKey
@@ -84,6 +95,41 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 		return "", err
 	}
 	return buff.String(), nil
+}
+
+// serverProperties returns the user's server.properties content. For the
+// Bedrock edition it appends transport=raknet when no transport is set.
+// Bedrock Dedicated Server 1.26.x defaults to the nethernet transport, which
+// does not listen for RakNet clients on the server port.
+func serverProperties(m *model.MinecraftResource) string {
+	properties := m.GetProperties()
+	if m.Spec.Minecraft.Edition != bedrockEdition || hasProperty(properties, transportProperty) {
+		return properties
+	}
+	switch {
+	case properties == "":
+		return defaultBedrockTransport
+	case strings.HasSuffix(properties, "\n"):
+		return properties + defaultBedrockTransport + "\n"
+	default:
+		return properties + "\n" + defaultBedrockTransport
+	}
+}
+
+// hasProperty reports whether a line in properties sets the given key.
+// Comment lines that start with # or ! are ignored.
+func hasProperty(properties, key string) bool {
+	for _, line := range strings.Split(properties, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
+			continue
+		}
+		name, _, _ := strings.Cut(line, "=")
+		if strings.TrimSpace(name) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // GetTemplateCloudConfigName returns the appropriate cloud-config template name.
