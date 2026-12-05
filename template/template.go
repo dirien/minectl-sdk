@@ -106,16 +106,10 @@ const publicIPPlaceholder = "<public_ip>"
 // unless the user already set server-udp-ports. Without this key, the server
 // picks random UDP ports that no firewall rule opens. The default value
 // advertises the public IP, so clients can join on clouds that NAT it.
-// Multipass keeps the plain port: the VM IP is on the interface, and the
-// public IP of a local VM is the IP of the router, which LAN clients cannot
-// reach without hairpin NAT.
 func serverProperties(m *model.MinecraftResource) []string {
 	properties := strings.Split(m.GetProperties(), "\n")
 	if m.GetEdition() != "bedrock" || hasProperty(properties, serverUDPPortsKey) {
 		return properties
-	}
-	if m.GetCloud() == model.ProviderMultipass {
-		return append(properties, fmt.Sprintf("%s=%d", serverUDPPortsKey, m.GetPort()))
 	}
 	return append(properties, fmt.Sprintf("%s=%s:%d:%d", serverUDPPortsKey, publicIPPlaceholder, m.GetPort(), m.GetPort()))
 }

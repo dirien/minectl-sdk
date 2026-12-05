@@ -286,8 +286,6 @@ func TestServerUDPPorts(t *testing.T) {
 		{"BedrockUserPort", bedrockWithProperty("server-udp-ports=19140"), "server-udp-ports=19140", false},
 		{"BedrockUserUnsafeDollar", bedrockWithProperty("server-udp-ports=<public_ip>:$PORT:19132"), "server-udp-ports=<public_ip>:$PORT:19132", false},
 		{"BedrockUserUnsafeSpace", bedrockWithProperty("server-udp-ports=<public_ip>:19132 :19132"), "server-udp-ports=<public_ip>:19132 :19132", false},
-		{"BedrockMultipassDefault", bedrockOnCloud("multipass", ""), "server-udp-ports=19132", false},
-		{"BedrockMultipassUserPlaceholder", bedrockOnCloud("multipass", defaultUDPPorts), defaultUDPPorts, true},
 		{"BedrockAWSDefault", bedrockOnCloud("aws", ""), defaultUDPPorts, true},
 		{"Java", &java, "", false},
 		{"Nukkit", &nukkit, "", false},
