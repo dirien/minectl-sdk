@@ -4,6 +4,7 @@ package template
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"strings"
 	"text/template"
 
@@ -74,7 +75,7 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 	var buff bytes.Buffer
 
 	t.Values.MinecraftResource = model
-	t.Values.Properties = strings.Split(model.GetProperties(), "\n")
+	t.Values.Properties = serverProperties(model)
 
 	t.Values.Mount = args.Mount
 	t.Values.SSHPublicKey = args.SSHPublicKey
@@ -84,6 +85,33 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 		return "", err
 	}
 	return buff.String(), nil
+}
+
+// serverUDPPortsKey is the Bedrock server.properties key that sets the
+// NetherNet gameplay UDP ports.
+const serverUDPPortsKey = "server-udp-ports"
+
+// serverProperties returns the server.properties lines for the resource.
+// For Bedrock, it pins the NetherNet gameplay UDP port to the server port
+// unless the user already set server-udp-ports. Without this key, the server
+// picks random UDP ports that no firewall rule opens.
+func serverProperties(m *model.MinecraftResource) []string {
+	properties := strings.Split(m.GetProperties(), "\n")
+	if m.GetEdition() != "bedrock" || hasProperty(properties, serverUDPPortsKey) {
+		return properties
+	}
+	return append(properties, fmt.Sprintf("%s=%d", serverUDPPortsKey, m.GetPort()))
+}
+
+// hasProperty reports whether a properties line sets the given key.
+func hasProperty(properties []string, key string) bool {
+	for _, line := range properties {
+		name, _, found := strings.Cut(strings.TrimSpace(line), "=")
+		if found && strings.TrimSpace(name) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // GetTemplateCloudConfigName returns the appropriate cloud-config template name.

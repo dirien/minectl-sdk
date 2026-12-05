@@ -3,7 +3,9 @@
 iptables -I INPUT -j ACCEPT
 tee /tmp/server.properties <<EOF
 server-port={{.Spec.Server.Port}}
-{{ .Spec.Minecraft.Properties }}
+{{- range $element := .Properties }}
+{{ $element }}
+{{- end }}
 {{- if .Spec.Minecraft.Java.Rcon.Enabled }}
 broadcast-rcon-to-ops={{.Spec.Minecraft.Java.Rcon.Broadcast}}
 rcon.port={{.Spec.Minecraft.Java.Rcon.Port}}
