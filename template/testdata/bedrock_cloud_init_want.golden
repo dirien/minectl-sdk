@@ -33,6 +33,7 @@ write_files:
        view-distance=10
        enable-jmx-monitoring=false
        
+       server-udp-ports=19132
        server-port=19132
   - path: /tmp/prometheus.yml
     content: |

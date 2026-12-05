@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dirien/minectl-sdk/automation"
@@ -145,31 +146,8 @@ func (o *OCI) CreateServer(args automation.ServerArgs) (*automation.ResourceResu
 	zap.S().Infow("Oracle VCN created", "vcn", vcn)
 
 	var ingressSecurityRules []core.IngressSecurityRule
-	minecraftIngressSecurityRule := core.IngressSecurityRule{
-		// Options are supported only for ICMP ("1"), TCP ("6"), UDP ("17"), and ICMPv6 ("58").
-		Description: common.String("Minecraft Server Port"),
-		Protocol:    common.String("6"),
-		IsStateless: common.Bool(true),
-		Source:      common.String("0.0.0.0/0"),
-		TcpOptions: &core.TcpOptions{
-			DestinationPortRange: &core.PortRange{
-				Max: common.Int(args.MinecraftResource.GetPort()),
-				Min: common.Int(args.MinecraftResource.GetPort()),
-			},
-		},
-	}
-	if args.MinecraftResource.GetEdition() == "bedrock" || args.MinecraftResource.GetEdition() == "nukkit" || args.MinecraftResource.GetEdition() == "powernukkit" {
-		// Options are supported only for ICMP ("1"), TCP ("6"), UDP ("17"), and ICMPv6 ("58").
-		minecraftIngressSecurityRule.Protocol = common.String("17")
-		minecraftIngressSecurityRule.TcpOptions = nil
-		minecraftIngressSecurityRule.UdpOptions = &core.UdpOptions{
-			DestinationPortRange: &core.PortRange{
-				Max: common.Int(args.MinecraftResource.GetPort()),
-				Min: common.Int(args.MinecraftResource.GetPort()),
-			},
-		}
-		zap.S().Info("Oracle bedrock server protocol set")
-	} else if args.MinecraftResource.HasRCON() {
+	protocols := cloud.GameProtocols(args.MinecraftResource.GetEdition())
+	if !slices.Contains(protocols, cloud.ProtocolUDP) && args.MinecraftResource.HasRCON() {
 		// RCON
 		ingressSecurityRules = append(ingressSecurityRules, core.IngressSecurityRule{
 			Description: common.String("RCON Port"),
@@ -185,7 +163,7 @@ func (o *OCI) CreateServer(args automation.ServerArgs) (*automation.ResourceResu
 		})
 		zap.S().Info("Oracle RCON ingress security ruleset created")
 	}
-	ingressSecurityRules = append(ingressSecurityRules, minecraftIngressSecurityRule)
+	ingressSecurityRules = append(ingressSecurityRules, gameIngressSecurityRules(protocols, args.MinecraftResource.GetPort())...)
 	if args.MinecraftResource.HasMonitoring() {
 		ingressSecurityRules = append(ingressSecurityRules, core.IngressSecurityRule{
 			Description: common.String("Default Prometheus Port"),
@@ -670,4 +648,33 @@ func (o *OCI) GetServer(id string, _ automation.ServerArgs) (*automation.Resourc
 		}
 	}
 	return nil, errors.New("no instance found")
+}
+
+// gameIngressSecurityRules returns one stateless ingress rule per protocol for
+// the game port. The security list egress rule allows all traffic, so return
+// traffic for stateless rules is not blocked.
+func gameIngressSecurityRules(protocols []string, port int) []core.IngressSecurityRule {
+	rules := make([]core.IngressSecurityRule, 0, len(protocols))
+	for _, protocol := range protocols {
+		portRange := &core.PortRange{
+			Max: common.Int(port),
+			Min: common.Int(port),
+		}
+		rule := core.IngressSecurityRule{
+			Description: common.String("Minecraft Server Port " + strings.ToUpper(protocol)),
+			IsStateless: common.Bool(true),
+			Source:      common.String("0.0.0.0/0"),
+		}
+		// Options are supported only for ICMP ("1"), TCP ("6"), UDP ("17"), and ICMPv6 ("58").
+		switch protocol {
+		case cloud.ProtocolUDP:
+			rule.Protocol = common.String("17")
+			rule.UdpOptions = &core.UdpOptions{DestinationPortRange: portRange}
+		default:
+			rule.Protocol = common.String("6")
+			rule.TcpOptions = &core.TcpOptions{DestinationPortRange: portRange}
+		}
+		rules = append(rules, rule)
+	}
+	return rules
 }

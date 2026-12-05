@@ -44,6 +44,29 @@ func GetCloudProviderCode(fullName string) string {
 	return ""
 }
 
+// Network protocol names returned by GameProtocols.
+const (
+	ProtocolTCP = "tcp"
+	ProtocolUDP = "udp"
+)
+
+// GameProtocols returns the lowercase network protocols that a firewall must
+// open on the game port for the given edition.
+//
+// Bedrock 1.26+ uses the NetherNet transport: a TCP signaling handshake on the
+// server port plus UDP for gameplay. Nukkit and PowerNukkit are third-party
+// RakNet servers and only need UDP. All Java-based editions use TCP.
+func GameProtocols(edition string) []string {
+	switch edition {
+	case "bedrock":
+		return []string{ProtocolTCP, ProtocolUDP}
+	case "nukkit", "powernukkit":
+		return []string{ProtocolUDP}
+	default:
+		return []string{ProtocolTCP}
+	}
+}
+
 // GetSSHPublicKey retrieves the SSH public key from server arguments.
 func GetSSHPublicKey(args automation.ServerArgs) (*string, error) {
 	var err error

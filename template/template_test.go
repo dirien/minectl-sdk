@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dirien/minectl-sdk/model"
@@ -127,6 +128,12 @@ var (
 	}()
 
 	purpur = makeJavaResource("purpur", "1.19", 16, false)
+
+	bedrockCustomUDPPorts = func() model.MinecraftResource {
+		r := makeBedrockResource("1.26.66.1", false)
+		r.Spec.Minecraft.Properties += "server-udp-ports=19140\n"
+		return r
+	}()
 )
 
 // Table-driven tests for template generation
@@ -246,6 +253,52 @@ func TestInstallStepChecks(t *testing.T) {
 				assert.NotContains(t, got, "'")
 			}
 		})
+	}
+}
+
+// TestServerUDPPorts verifies that Bedrock pins the NetherNet gameplay UDP port
+// to the server port in both renderers, that a user value wins, and that other
+// editions get no server-udp-ports line.
+func TestServerUDPPorts(t *testing.T) {
+	bashTmpl, err := NewTemplateBash()
+	require.NoError(t, err)
+	cloudInitTmpl, err := NewTemplateCloudConfig()
+	require.NoError(t, err)
+
+	renderers := []struct {
+		name     string
+		tmpl     *Template
+		template Name
+	}{
+		{"Bash", bashTmpl, TemplateBash},
+		{"CloudInit", cloudInitTmpl, TemplateCloudConfig},
+	}
+
+	tests := []struct {
+		name     string
+		resource *model.MinecraftResource
+		want     string
+	}{
+		{"BedrockDefault", &bedrock, "server-udp-ports=19132"},
+		{"BedrockUserValue", &bedrockCustomUDPPorts, "server-udp-ports=19140"},
+		{"Java", &java, ""},
+		{"Nukkit", &nukkit, ""},
+		{"PowerNukkit", &powerNukkit, ""},
+	}
+
+	for _, r := range renderers {
+		for _, tt := range tests {
+			t.Run(r.name+tt.name, func(t *testing.T) {
+				got, err := r.tmpl.GetTemplate(tt.resource, &CreateUpdateTemplateArgs{Name: r.template})
+				require.NoError(t, err)
+				if tt.want == "" {
+					assert.NotContains(t, got, "server-udp-ports")
+					return
+				}
+				assert.Equal(t, 1, strings.Count(got, "server-udp-ports"))
+				assert.Contains(t, got, tt.want+"\n")
+			})
+		}
 	}
 }
 

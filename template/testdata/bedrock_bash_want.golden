@@ -6,6 +6,7 @@ level-seed=minectlrocks
 view-distance=10
 enable-jmx-monitoring=false
 
+server-udp-ports=19132
 EOF
 tee /tmp/prometheus.yml <<EOF
 global:

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,10 +107,11 @@ func (e *Exoscale) CreateServer(args automation.ServerArgs) (*automation.Resourc
 	if err != nil {
 		return nil, err
 	}
-	if args.MinecraftResource.GetEdition() == "bedrock" || args.MinecraftResource.GetEdition() == "nukkit" || args.MinecraftResource.GetEdition() == "powernukkit" {
+	protocols := cloud.GameProtocols(args.MinecraftResource.GetEdition())
+	for _, protocol := range protocols {
 		_, err = e.client.Request(egoscale.AuthorizeSecurityGroupIngress{
 			SecurityGroupName: fmt.Sprintf("%s-sg", args.MinecraftResource.GetName()),
-			Protocol:          "UDP",
+			Protocol:          strings.ToUpper(protocol),
 			StartPort:         uint16(args.MinecraftResource.GetPort()), //nolint:gosec // port is validated
 			EndPort:           uint16(args.MinecraftResource.GetPort()), //nolint:gosec // port is validated
 			CIDRList: []egoscale.CIDR{
@@ -121,12 +123,13 @@ func (e *Exoscale) CreateServer(args automation.ServerArgs) (*automation.Resourc
 		if err != nil {
 			return nil, err
 		}
-	} else {
+	}
+	if !slices.Contains(protocols, cloud.ProtocolUDP) && args.MinecraftResource.HasRCON() {
 		_, err = e.client.Request(egoscale.AuthorizeSecurityGroupIngress{
 			SecurityGroupName: fmt.Sprintf("%s-sg", args.MinecraftResource.GetName()),
 			Protocol:          "TCP",
-			StartPort:         uint16(args.MinecraftResource.GetPort()), //nolint:gosec // port is validated
-			EndPort:           uint16(args.MinecraftResource.GetPort()), //nolint:gosec // port is validated
+			StartPort:         uint16(args.MinecraftResource.GetRCONPort()), //nolint:gosec // port is validated
+			EndPort:           uint16(args.MinecraftResource.GetRCONPort()), //nolint:gosec // port is validated
 			CIDRList: []egoscale.CIDR{
 				{
 					IPNet: *cidr,
@@ -135,22 +138,6 @@ func (e *Exoscale) CreateServer(args automation.ServerArgs) (*automation.Resourc
 		})
 		if err != nil {
 			return nil, err
-		}
-		if args.MinecraftResource.HasRCON() {
-			_, err = e.client.Request(egoscale.AuthorizeSecurityGroupIngress{
-				SecurityGroupName: fmt.Sprintf("%s-sg", args.MinecraftResource.GetName()),
-				Protocol:          "TCP",
-				StartPort:         uint16(args.MinecraftResource.GetRCONPort()), //nolint:gosec // port is validated
-				EndPort:           uint16(args.MinecraftResource.GetRCONPort()), //nolint:gosec // port is validated
-				CIDRList: []egoscale.CIDR{
-					{
-						IPNet: *cidr,
-					},
-				},
-			})
-			if err != nil {
-				return nil, err
-			}
 		}
 	}
 	if args.MinecraftResource.HasMonitoring() {
