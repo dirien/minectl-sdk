@@ -30,6 +30,8 @@
 ## File Map
 ```
 .
+├── .github/workflows/   # CI: ci.yaml (tests), ossf-scorecard-action.yaml,
+│                        #   claude-code-review.yml (Claude reviews each PR, comments only, uses this file as rules)
 ├── automation/          # Core interface: Automation + ServerArgs, ResourceResults
 │   └── automation.go
 ├── cloud/               # Cloud provider implementations (each implements automation.Automation)
