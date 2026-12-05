@@ -1,0 +1,69 @@
+name: claude-code-review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions: read-all
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Read-only: Claude cannot change code. Comments are posted with the
+      # Claude GitHub App token, which the action gets through OIDC.
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Claude review
+        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1.0.295
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Most PRs here are opened by the superplanedirien GitHub App.
+          # The action rejects bot actors unless they are listed.
+          allowed_bots: "superplanedirien[bot]"
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            You are reviewing this pull request. You only post comments.
+            Never create, edit, or delete files. Never commit or push.
+
+            The pull request branch is checked out in the current working directory.
+
+            1. Read AGENTS.md in the repository root first. Treat it as the review
+               rule set. Pay attention to error handling (errcheck), gosec and
+               golangci-lint conventions (tagliatelle struct tags, forbidigo, no
+               ioutil.*), quoting in the provisioning templates under template/,
+               and the rule that packages under cloud/ must not import each other.
+            2. Read the pull request metadata with `gh pr view` and the diff with
+               `gh pr diff`. Use Read, Glob, and Grep to look at surrounding code
+               when you need more context.
+            3. For each concrete finding (bug, security issue, rule violation in
+               AGENTS.md, missing error handling, missing tests for new code
+               paths), post one inline comment on the changed line with
+               `mcp__github_inline_comment__create_inline_comment` (with
+               `confirmed: true`). Do not post comments on style nits that the
+               linters already enforce, and do not repeat the same finding.
+            4. Then post exactly one summary comment with `gh pr comment`. Give a
+               short overview of the change and list the findings. If there are
+               no findings, say so.
+
+            Always review this pull request, also when a bot opened it and also
+            when it already has earlier Claude comments. Review the current diff
+            as a fresh review. Only post GitHub comments; do not return the
+            review as a message.
+          claude_args: '--allowedTools "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*)" --max-turns 30'
