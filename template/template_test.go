@@ -204,6 +204,51 @@ func TestCloudInitTemplates(t *testing.T) {
 	}
 }
 
+// TestInstallStepChecks verifies that the Java and Bedrock install steps
+// fail on version lookup errors, reject non-https download URLs, and no longer
+// install the libssl1.1 package. The bash steps must not contain single quotes,
+// because update/server.go wraps them in sudo bash -c '...'.
+func TestInstallStepChecks(t *testing.T) {
+	bashTmpl, err := NewTemplateBash()
+	require.NoError(t, err)
+	cloudInitTmpl, err := NewTemplateCloudConfig()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		tmpl     *Template
+		resource *model.MinecraftResource
+		template Name
+		isBash   bool
+		contains []string
+	}{
+		{"JavaBash", bashTmpl, &java, TemplateJavaBinary, true, []string{`curl -sLSf "$URL"`}},
+		{"JavaCloudInit", cloudInitTmpl, &java, TemplateJavaBinary, false, []string{`curl -sLSf "$URL"`}},
+		{"BedrockBash", bashTmpl, &bedrock, TemplateBedrockBinary, true, []string{`-A "minectl"`, "unzip -o /tmp/bedrock-server.zip -d /minecraft ||", "chmod +x /minecraft/bedrock_server ||"}},
+		{"BedrockCloudInit", cloudInitTmpl, &bedrock, TemplateBedrockBinary, false, []string{`-A "minectl"`, "unzip -o /tmp/bedrock-server.zip -d /minecraft ||", "chmod +x /minecraft/bedrock_server ||"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.tmpl.GetTemplate(tt.resource, &CreateUpdateTemplateArgs{Name: tt.template})
+			require.NoError(t, err)
+
+			assert.Contains(t, got, "curl -sSf https://")
+			assert.Contains(t, got, `case "$URL" in https://*) ;;`)
+			assert.Contains(t, got, "exit 1")
+			for _, want := range tt.contains {
+				assert.Contains(t, got, want)
+			}
+			for _, unwanted := range []string{"libssl1.1", "wget", "dpkg"} {
+				assert.NotContains(t, got, unwanted)
+			}
+			if tt.isBash {
+				assert.NotContains(t, got, "'")
+			}
+		})
+	}
+}
+
 // Helper for config template tests
 func makeWizardMock() model.Wizard {
 	return model.Wizard{

@@ -137,12 +137,12 @@ runcmd:
   - sed -i 's/#Port 22/Port 0/g' /etc/ssh/sshd_config
   - service sshd restart
   - systemctl restart fail2ban
-  - URL=$(curl -s https://bedrock-version.minectl.ediri.online/binary/1.17.10.04)
-  - curl -sLSf $URL > /tmp/bedrock-server.zip
-  - unzip -o /tmp/bedrock-server.zip -d /minecraft
-  - chmod +x /minecraft/bedrock_server
-  - wget http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1-1ubuntu2.1~18.04.20_amd64.deb
-  - dpkg -i libssl1.1_1.1.1-1ubuntu2.1~18.04.20_amd64.deb
+  - |
+    URL=$(curl -sSf https://bedrock-version.minectl.ediri.online/binary/1.17.10.04) || { echo "Bedrock version 1.17.10.04 not found" >&2; exit 1; }
+    case "$URL" in https://*) ;; *) echo "invalid download URL: $URL" >&2; exit 1;; esac
+    curl -sSLf -A "minectl" "$URL" -o /tmp/bedrock-server.zip || { echo "failed to download $URL" >&2; exit 1; }
+    unzip -o /tmp/bedrock-server.zip -d /minecraft || { echo "failed to unzip /tmp/bedrock-server.zip" >&2; exit 1; }
+    chmod +x /minecraft/bedrock_server || { echo "bedrock_server binary not found in /minecraft" >&2; exit 1; }
   - echo "eula=false" > /minecraft/eula.txt
   - mv /tmp/server.properties /minecraft/server.properties
   - chmod a+rwx /minecraft

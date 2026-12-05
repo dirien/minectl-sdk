@@ -1,4 +1,5 @@
 {{- define "java-binary" }}
-URL=$(curl -s https://java-version.minectl.ediri.online/binary/{{ .Spec.Minecraft.Version }})
-curl -sLSf $URL > /minecraft/server.jar
+URL=$(curl -sSf https://java-version.minectl.ediri.online/binary/{{ .Spec.Minecraft.Version }}) || { echo "Java version {{ .Spec.Minecraft.Version }} not found" >&2; exit 1; }
+case "$URL" in https://*) ;; *) echo "invalid download URL: $URL" >&2; exit 1;; esac
+curl -sLSf "$URL" -o /minecraft/server.jar || { echo "failed to download $URL" >&2; exit 1; }
 {{- end }}
