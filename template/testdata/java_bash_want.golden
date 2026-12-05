@@ -154,8 +154,9 @@ EOF
 
 systemctl restart fail2ban
 mkdir -p /minecraft
-URL=$(curl -s https://java-version.minectl.ediri.online/binary/1.17)
-curl -sLSf $URL > /minecraft/server.jar
+URL=$(curl -sSf https://java-version.minectl.ediri.online/binary/1.17) || { echo "Java version 1.17 not found" >&2; exit 1; }
+case "$URL" in https://*) ;; *) echo "invalid download URL: $URL" >&2; exit 1;; esac
+curl -sLSf "$URL" -o /minecraft/server.jar || { echo "failed to download $URL" >&2; exit 1; }
 echo "eula=true" > /minecraft/eula.txt
 mv /tmp/server.properties /minecraft/server.properties
 chmod a+rwx /minecraft
