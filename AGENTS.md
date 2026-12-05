@@ -31,7 +31,8 @@
 ```
 .
 ├── .github/workflows/   # CI: ci.yaml (tests), ossf-scorecard-action.yaml,
-│                        #   claude-code-review.yml (Claude reviews each PR, comments only, uses this file as rules)
+│                        #   claude-code-review.yml (Claude reviews a PR once when it's opened; a human adds the
+│                        #   `claude-review` label to request another review; comments only, uses this file as rules)
 ├── automation/          # Core interface: Automation + ServerArgs, ResourceResults
 │   └── automation.go
 ├── cloud/               # Cloud provider implementations (each implements automation.Automation)
