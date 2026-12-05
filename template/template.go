@@ -24,6 +24,10 @@ type templateValues struct {
 	Mount        string
 	SSHPublicKey string
 	Properties   []string
+	// PublicIPScript is the Bedrock start script that resolves the
+	// <public_ip> placeholder in server-udp-ports. It is empty when the
+	// server does not need the script.
+	PublicIPScript string
 }
 
 // Name represents the name of a template.
@@ -76,6 +80,7 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 
 	t.Values.MinecraftResource = model
 	t.Values.Properties = serverProperties(model)
+	t.Values.PublicIPScript = publicIPScript(model.GetEdition(), t.Values.Properties)
 
 	t.Values.Mount = args.Mount
 	t.Values.SSHPublicKey = args.SSHPublicKey
@@ -91,27 +96,114 @@ func (t *Template) GetTemplate(model *model.MinecraftResource, args *CreateUpdat
 // NetherNet gameplay UDP ports.
 const serverUDPPortsKey = "server-udp-ports"
 
+// publicIPPlaceholder is replaced with the public IPv4 address of the server
+// in the server-udp-ports value. The replacement happens on the server before
+// every start, because the public IP can change after a stop and start.
+const publicIPPlaceholder = "<public_ip>"
+
 // serverProperties returns the server.properties lines for the resource.
 // For Bedrock, it pins the NetherNet gameplay UDP port to the server port
 // unless the user already set server-udp-ports. Without this key, the server
-// picks random UDP ports that no firewall rule opens.
+// picks random UDP ports that no firewall rule opens. The default value
+// advertises the public IP, so clients can join on clouds that NAT it.
 func serverProperties(m *model.MinecraftResource) []string {
 	properties := strings.Split(m.GetProperties(), "\n")
 	if m.GetEdition() != "bedrock" || hasProperty(properties, serverUDPPortsKey) {
 		return properties
 	}
-	return append(properties, fmt.Sprintf("%s=%d", serverUDPPortsKey, m.GetPort()))
+	return append(properties, fmt.Sprintf("%s=%s:%d:%d", serverUDPPortsKey, publicIPPlaceholder, m.GetPort(), m.GetPort()))
 }
 
 // hasProperty reports whether a properties line sets the given key.
 func hasProperty(properties []string, key string) bool {
+	_, found := propertyValue(properties, key)
+	return found
+}
+
+// propertyValue returns the trimmed value of the last properties line that
+// sets the given key.
+func propertyValue(properties []string, key string) (string, bool) {
+	value, found := "", false
 	for _, line := range properties {
-		name, _, found := strings.Cut(strings.TrimSpace(line), "=")
-		if found && strings.TrimSpace(name) == key {
-			return true
+		name, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if ok && strings.TrimSpace(name) == key {
+			value, found = strings.TrimSpace(v), true
 		}
 	}
-	return false
+	return value, found
+}
+
+// publicIPScriptBody is a POSIX sh script that runs as ExecStartPre of the
+// Bedrock service. The templates install it at
+// /usr/local/bin/minectl-bedrock-public-ip. It resolves the <public_ip>
+// placeholder in RAW and writes the result to server-udp-ports in
+// server.properties. When the lookup fails,
+// it drops the placeholder and keeps the port mapping, so the server still
+// starts. The script must not contain single quotes, and the bash template
+// writes it with a quoted heredoc so that $ is not expanded.
+const publicIPScriptBody = `PROPERTIES="${MINECTL_SERVER_PROPERTIES:-/minecraft/server.properties}"
+KEY="server-udp-ports"
+OCTET="(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+lookup() {
+  curl -4 -sf -m 5 "$1" 2>/dev/null | tr -d "[:space:]"
+}
+is_ipv4() {
+  printf "%s\n" "$1" | grep -Eq "^${OCTET}(\.${OCTET}){3}\$"
+}
+IP=$(lookup https://api.ipify.org)
+if ! is_ipv4 "$IP"; then
+  IP=$(lookup https://checkip.amazonaws.com)
+fi
+if is_ipv4 "$IP"; then
+  VALUE=$(printf "%s\n" "$RAW" | sed "s|<public_ip>|${IP}|g")
+else
+  VALUE=$(printf "%s\n" "$RAW" | sed -e "s|<public_ip>:||g" -e "s|<public_ip>||g")
+  echo "minectl: warning: cannot resolve the public IPv4 address, using ${KEY}=${VALUE}" >&2
+fi
+if grep -Eq "^[[:space:]]*${KEY}[[:space:]]*=" "$PROPERTIES" 2>/dev/null; then
+  sed -i "s|^[[:space:]]*${KEY}[[:space:]]*=.*|${KEY}=${VALUE}|" "$PROPERTIES" ||
+    echo "minectl: warning: cannot update ${PROPERTIES}" >&2
+else
+  if [ -s "$PROPERTIES" ] && [ -n "$(tail -c 1 "$PROPERTIES")" ]; then
+    echo >>"$PROPERTIES"
+  fi
+  echo "${KEY}=${VALUE}" >>"$PROPERTIES" ||
+    echo "minectl: warning: cannot update ${PROPERTIES}" >&2
+fi
+echo "minectl: ${KEY}=${VALUE}"
+exit 0
+`
+
+// publicIPScript returns the script that resolves the <public_ip> placeholder
+// in server-udp-ports, or an empty string. It returns the script only for
+// Bedrock, when the effective value contains the placeholder and every
+// character of the value is safe to embed in a double-quoted shell string.
+func publicIPScript(edition string, properties []string) string {
+	if edition != "bedrock" {
+		return ""
+	}
+	value, found := propertyValue(properties, serverUDPPortsKey)
+	if !found || !strings.Contains(value, publicIPPlaceholder) || !isSafeScriptValue(value) {
+		return ""
+	}
+	return "#!/bin/sh\n" +
+		"# Generated by minectl. Resolves " + publicIPPlaceholder + " in " + serverUDPPortsKey + " before every start.\n" +
+		"RAW=\"" + value + "\"\n" +
+		publicIPScriptBody
+}
+
+// isSafeScriptValue reports whether every character of value is an ASCII
+// letter, a digit, or one of . : - _ [ ] < >.
+func isSafeScriptValue(value string) bool {
+	for _, c := range value {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.ContainsRune(".:-_[]<>", c):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // GetTemplateCloudConfigName returns the appropriate cloud-config template name.

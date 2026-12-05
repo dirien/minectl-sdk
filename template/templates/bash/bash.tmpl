@@ -13,6 +13,11 @@ enable-rcon={{.Spec.Minecraft.Java.Rcon.Enabled}}
 rcon.password={{.Spec.Minecraft.Java.Rcon.Password}}
 {{- end }}
 EOF
+{{- if .PublicIPScript }}
+tee /usr/local/bin/minectl-bedrock-public-ip <<"EOF"
+{{ .PublicIPScript }}EOF
+chmod 0755 /usr/local/bin/minectl-bedrock-public-ip
+{{- end }}
 
 {{- if .Spec.Monitoring.Enabled }}
 {{- template "monitoring-files" . }}
@@ -30,6 +35,9 @@ Type=simple
 {{- if and (ne .Spec.Minecraft.Edition "bedrock") (ne .Spec.Minecraft.Edition "forge") }}
 ExecStart=/usr/bin/java -Xmx{{.Spec.Minecraft.Java.Xmx}} -Xms{{.Spec.Minecraft.Java.Xms}}{{range .Spec.Minecraft.Java.Options }} {{.}}{{end}} -jar server.jar nogui {{- if or (eq .Spec.Minecraft.Edition "nukkit") (eq .Spec.Minecraft.Edition "powernukkit") }} --language eng {{- end }}
 {{- else if eq .Spec.Minecraft.Edition "bedrock" }}
+{{- if .PublicIPScript }}
+ExecStartPre=/usr/local/bin/minectl-bedrock-public-ip
+{{- end }}
 ExecStart=/bin/sh -c "LD_LIBRARY_PATH=. ./bedrock_server"
 {{- else if eq .Spec.Minecraft.Edition "forge" }}
 ExecStart=/bin/sh -c "./run.sh"
