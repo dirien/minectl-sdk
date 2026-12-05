@@ -50,10 +50,16 @@ write_files:
       is_ipv4() {
         printf "%s\n" "$1" | grep -Eq "^${OCTET}(\.${OCTET}){3}\$"
       }
-      IP=$(lookup https://api.ipify.org)
-      if ! is_ipv4 "$IP"; then
-        IP=$(lookup https://checkip.amazonaws.com)
-      fi
+      IP=""
+      set -f
+      for URL in ${MINECTL_PUBLIC_IP_URLS:-https://api.ipify.org https://checkip.amazonaws.com}; do
+        IP=$(lookup "$URL")
+        if is_ipv4 "$IP"; then
+          break
+        fi
+        IP=""
+      done
+      set +f
       if is_ipv4 "$IP"; then
         VALUE=$(printf "%s\n" "$RAW" | sed "s|<public_ip>|${IP}|g")
       else

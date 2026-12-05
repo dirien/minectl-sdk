@@ -137,7 +137,9 @@ func propertyValue(properties []string, key string) (string, bool) {
 // Bedrock service. The templates install it at
 // /usr/local/bin/minectl-bedrock-public-ip. It resolves the <public_ip>
 // placeholder in RAW and writes the result to server-udp-ports in
-// server.properties. When the lookup fails,
+// server.properties. It asks the services in MINECTL_PUBLIC_IP_URLS (a
+// space-separated list, default api.ipify.org then checkip.amazonaws.com)
+// in order, with a 5 second timeout each. When every lookup fails,
 // it drops the placeholder and keeps the port mapping, so the server still
 // starts. The script must not contain single quotes, and the bash template
 // writes it with a quoted heredoc so that $ is not expanded.
@@ -150,10 +152,16 @@ lookup() {
 is_ipv4() {
   printf "%s\n" "$1" | grep -Eq "^${OCTET}(\.${OCTET}){3}\$"
 }
-IP=$(lookup https://api.ipify.org)
-if ! is_ipv4 "$IP"; then
-  IP=$(lookup https://checkip.amazonaws.com)
-fi
+IP=""
+set -f
+for URL in ${MINECTL_PUBLIC_IP_URLS:-https://api.ipify.org https://checkip.amazonaws.com}; do
+  IP=$(lookup "$URL")
+  if is_ipv4 "$IP"; then
+    break
+  fi
+  IP=""
+done
+set +f
 if is_ipv4 "$IP"; then
   VALUE=$(printf "%s\n" "$RAW" | sed "s|<public_ip>|${IP}|g")
 else

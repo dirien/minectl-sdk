@@ -344,18 +344,21 @@ func TestPublicIPScript(t *testing.T) {
 		name       string
 		ipify      string // stub output for api.ipify.org, empty means failure
 		checkip    string // stub output for checkip.amazonaws.com, empty means failure
+		urls       string // MINECTL_PUBLIC_IP_URLS, empty means unset
 		properties string
 		want       string // properties file after the run
 		wantValue  string // logged server-udp-ports value
 		warning    bool
 	}{
-		{"FirstLookup", stubIP, stubFallbackIP, "level-name=x\n" + udp(placeholder) + "view-distance=10\n", "level-name=x\n" + udp(stubIP+ports) + "view-distance=10\n", stubIP + ports, false},
-		{"Fallback", "", stubFallbackIP + "\n", udp(defaultPorts), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
-		{"FallbackAfterInvalid", "<html>error</html>", stubFallbackIP, udp("1.2.3.4" + ports), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
-		{"BothFail", "", "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
-		{"BothInvalid", "999.1.1.1", "not-an-ip", udp(placeholder), udp(defaultPorts), defaultPorts, true},
-		{"MissingLine", stubIP, "", "level-name=x\n", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
-		{"MissingLineNoTrailingNewline", stubIP, "", "level-name=x", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
+		{"FirstLookup", stubIP, stubFallbackIP, "", "level-name=x\n" + udp(placeholder) + "view-distance=10\n", "level-name=x\n" + udp(stubIP+ports) + "view-distance=10\n", stubIP + ports, false},
+		{"Fallback", "", stubFallbackIP + "\n", "", udp(defaultPorts), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"FallbackAfterInvalid", "<html>error</html>", stubFallbackIP, "", udp("1.2.3.4" + ports), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"BothFail", "", "", "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"BothInvalid", "999.1.1.1", "not-an-ip", "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"MissingLine", stubIP, "", "", "level-name=x\n", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
+		{"OverrideURLs", stubIP, stubFallbackIP, "https://custom.example/ip https://checkip.amazonaws.com", udp(placeholder), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"OverrideURLsAllFail", stubIP, "", "https://custom.example/ip", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"MissingLineNoTrailingNewline", stubIP, "", "", "level-name=x", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
 	}
 
 	for _, tt := range tests {
@@ -386,6 +389,9 @@ func TestPublicIPScript(t *testing.T) {
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"MINECTL_SERVER_PROPERTIES="+props,
 			)
+			if tt.urls != "" {
+				cmd.Env = append(cmd.Env, "MINECTL_PUBLIC_IP_URLS="+tt.urls)
+			}
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr

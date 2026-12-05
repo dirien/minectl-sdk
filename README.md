@@ -16,8 +16,13 @@ SDK for every minectl product
   - Nukkit and PowerNukkit keep the old UDP range
   - New helper `cloud.GameProtocols(edition)` with the constants `cloud.ProtocolTCP` and `cloud.ProtocolUDP` returns the protocols to open on the game port
 
-- **Bedrock `server.properties`**: The rendered file now includes `server-udp-ports=<server port>` by default.
+- **Bedrock `server.properties`**: The rendered file now includes `server-udp-ports=<public_ip>:<server port>:<server port>` by default.
   - A `server-udp-ports` value that you set yourself is kept
+  - You can use the `<public_ip>` placeholder in your own `server-udp-ports` value too
+  - The placeholder is resolved on the server before every start. The script `/usr/local/bin/minectl-bedrock-public-ip` runs as `ExecStartPre` of `minecraft.service` and writes the result to `server.properties`
+  - **External dependency**: The script gets the public IPv4 address from third-party services. It sends one outbound HTTPS request per start, first to `https://api.ipify.org` and then to `https://checkip.amazonaws.com` if the first one fails. Each request has a 5 second timeout
+  - To use other services, set `MINECTL_PUBLIC_IP_URLS` to a space-separated list of URLs that return the plain IPv4 address, for example with a systemd drop-in: `Environment="MINECTL_PUBLIC_IP_URLS=http://169.254.169.254/latest/meta-data/public-ipv4"`
+  - If no lookup returns an IPv4 address, the script drops the placeholder, logs a warning, and starts the server with `server-udp-ports=<server port>:<server port>`
 
 ### v0.22.0
 
