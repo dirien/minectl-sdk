@@ -1,9 +1,12 @@
 package template
 
 import (
+	"bytes"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -128,12 +131,6 @@ var (
 	}()
 
 	purpur = makeJavaResource("purpur", "1.19", 16, false)
-
-	bedrockCustomUDPPorts = func() model.MinecraftResource {
-		r := makeBedrockResource("1.26.66.1", false)
-		r.Spec.Minecraft.Properties += "server-udp-ports=19140\n"
-		return r
-	}()
 )
 
 // Table-driven tests for template generation
@@ -257,8 +254,9 @@ func TestInstallStepChecks(t *testing.T) {
 }
 
 // TestServerUDPPorts verifies that Bedrock pins the NetherNet gameplay UDP port
-// to the server port in both renderers, that a user value wins, and that other
-// editions get no server-udp-ports line.
+// to the server port with the public IP placeholder in both renderers, that a
+// user value wins, and that other editions get no server-udp-ports line. It
+// also checks that only safe values with the placeholder get the start script.
 func TestServerUDPPorts(t *testing.T) {
 	bashTmpl, err := NewTemplateBash()
 	require.NoError(t, err)
@@ -274,16 +272,24 @@ func TestServerUDPPorts(t *testing.T) {
 		{"CloudInit", cloudInitTmpl, TemplateCloudConfig},
 	}
 
+	const defaultUDPPorts = "server-udp-ports=<public_ip>:19132:19132"
+
 	tests := []struct {
-		name     string
-		resource *model.MinecraftResource
-		want     string
+		name       string
+		resource   *model.MinecraftResource
+		want       string
+		wantScript bool
 	}{
-		{"BedrockDefault", &bedrock, "server-udp-ports=19132"},
-		{"BedrockUserValue", &bedrockCustomUDPPorts, "server-udp-ports=19140"},
-		{"Java", &java, ""},
-		{"Nukkit", &nukkit, ""},
-		{"PowerNukkit", &powerNukkit, ""},
+		{"BedrockDefault", &bedrock, defaultUDPPorts, true},
+		{"BedrockUserPlaceholder", bedrockWithProperty("server-udp-ports=<public_ip>:19140:19140"), "server-udp-ports=<public_ip>:19140:19140", true},
+		{"BedrockUserLiteralIP", bedrockWithProperty("server-udp-ports=54.93.173.17:19132:19132"), "server-udp-ports=54.93.173.17:19132:19132", false},
+		{"BedrockUserPort", bedrockWithProperty("server-udp-ports=19140"), "server-udp-ports=19140", false},
+		{"BedrockUserUnsafeDollar", bedrockWithProperty("server-udp-ports=<public_ip>:$PORT:19132"), "server-udp-ports=<public_ip>:$PORT:19132", false},
+		{"BedrockUserUnsafeSpace", bedrockWithProperty("server-udp-ports=<public_ip>:19132 :19132"), "server-udp-ports=<public_ip>:19132 :19132", false},
+		{"BedrockAWSDefault", bedrockOnCloud("aws", ""), defaultUDPPorts, true},
+		{"Java", &java, "", false},
+		{"Nukkit", &nukkit, "", false},
+		{"PowerNukkit", &powerNukkit, "", false},
 	}
 
 	for _, r := range renderers {
@@ -291,15 +297,162 @@ func TestServerUDPPorts(t *testing.T) {
 			t.Run(r.name+tt.name, func(t *testing.T) {
 				got, err := r.tmpl.GetTemplate(tt.resource, &CreateUpdateTemplateArgs{Name: r.template})
 				require.NoError(t, err)
+				if tt.wantScript {
+					assert.Contains(t, got, "ExecStartPre=/usr/local/bin/minectl-bedrock-public-ip\n")
+					assert.Contains(t, got, "RAW=\""+strings.TrimPrefix(tt.want, "server-udp-ports=")+"\"\n")
+					assert.Contains(t, got, "Wants=network-online.target\n")
+					assert.Contains(t, got, "After=network-online.target\n")
+					assert.Contains(t, got, "TimeoutStartSec=180\n")
+				} else {
+					assert.NotContains(t, got, "minectl-bedrock-public-ip")
+					assert.NotContains(t, got, "ExecStartPre")
+					assert.NotContains(t, got, "TimeoutStartSec")
+				}
 				if tt.want == "" {
 					assert.NotContains(t, got, "server-udp-ports")
 					return
 				}
-				assert.Equal(t, 1, strings.Count(got, "server-udp-ports"))
 				assert.Contains(t, got, tt.want+"\n")
+				// The properties line appears once. The script adds no other
+				// line that starts with the key.
+				assert.Equal(t, 1, strings.Count(got, tt.want+"\n"))
+				assert.Equal(t, 1, strings.Count(got, "server-udp-ports="+strings.SplitN(tt.want, "=", 2)[1]))
 			})
 		}
 	}
+}
+
+// bedrockWithProperty returns a Bedrock resource with an extra property line.
+func bedrockWithProperty(line string) *model.MinecraftResource {
+	r := makeBedrockResource("1.26.66.1", false)
+	r.Spec.Minecraft.Properties += line + "\n"
+	return &r
+}
+
+// bedrockOnCloud returns a Bedrock resource on the given cloud, with an
+// optional extra property line.
+func bedrockOnCloud(cloud, line string) *model.MinecraftResource {
+	r := makeBedrockResource("1.26.66.1", false)
+	r.Spec.Server.Cloud = cloud
+	if line != "" {
+		r.Spec.Minecraft.Properties += line + "\n"
+	}
+	return &r
+}
+
+// TestPublicIPScript runs the rendered start script with sh and a stub curl.
+func TestPublicIPScript(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not available")
+	}
+	const (
+		stubIP         = "203.0.113.7"
+		stubFallbackIP = "198.51.100.1"
+		defaultPorts   = "19132:19132"
+		ports          = ":" + defaultPorts
+		placeholder    = publicIPPlaceholder + ports
+	)
+	udp := func(value string) string { return serverUDPPortsKey + "=" + value + "\n" }
+
+	script := publicIPScript("bedrock", []string{udp(placeholder)})
+	require.NotEmpty(t, script)
+	// update/server.go wraps scripts in sudo bash -c '...'.
+	assert.NotContains(t, script, "'")
+
+	tests := []struct {
+		name       string
+		ipify      string // stub output for api.ipify.org, empty means failure
+		checkip    string // stub output for checkip.amazonaws.com, empty means failure
+		urls       string // MINECTL_PUBLIC_IP_URLS, empty means unset
+		failFirst  int    // number of curl calls that fail before the stubs answer
+		rounds     string // MINECTL_PUBLIC_IP_ROUNDS, empty means unset
+		properties string
+		want       string // properties file after the run
+		wantValue  string // logged server-udp-ports value
+		warning    bool
+	}{
+		{"FirstLookup", stubIP, stubFallbackIP, "", 0, "", "level-name=x\n" + udp(placeholder) + "view-distance=10\n", "level-name=x\n" + udp(stubIP+ports) + "view-distance=10\n", stubIP + ports, false},
+		{"Fallback", "", stubFallbackIP + "\n", "", 0, "", udp(defaultPorts), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"FallbackAfterInvalid", "<html>error</html>", stubFallbackIP, "", 0, "", udp("1.2.3.4" + ports), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"BothFail", "", "", "", 0, "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"BothInvalid", "999.1.1.1", "not-an-ip", "", 0, "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"MissingLine", stubIP, "", "", 0, "", "level-name=x\n", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
+		{"OverrideURLs", stubIP, stubFallbackIP, "https://custom.example/ip https://checkip.amazonaws.com", 0, "", udp(placeholder), udp(stubFallbackIP + ports), stubFallbackIP + ports, false},
+		{"OverrideURLsAllFail", stubIP, "", "https://custom.example/ip", 0, "", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"RetryAfterNetworkUp", stubIP, stubFallbackIP, "", 4, "", udp(placeholder), udp(stubIP + ports), stubIP + ports, false},
+		{"RetryAllRoundsFail", stubIP, stubFallbackIP, "", 6, "3", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"RetryInvalidRounds", stubIP, stubFallbackIP, "", 12, "x", udp(placeholder), udp(defaultPorts), defaultPorts, true},
+		{"MissingLineNoTrailingNewline", stubIP, "", "", 0, "", "level-name=x", "level-name=x\n" + udp(stubIP+ports), stubIP + ports, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			binDir := filepath.Join(dir, "bin")
+			require.NoError(t, os.Mkdir(binDir, 0o755)) //nolint:gosec // test directory for the curl stub
+			writeStub(t, binDir, "ipify", tt.ipify)
+			writeStub(t, binDir, "checkip", tt.checkip)
+			failCount := filepath.Join(binDir, "fail-count")
+			writeStub(t, binDir, "fail-count", strconv.Itoa(tt.failFirst))
+			curl := "#!/bin/sh\n" +
+				"n=$(cat \"" + failCount + "\")\n" +
+				"if [ \"$n\" -gt 0 ]; then echo $((n - 1)) >\"" + failCount + "\"; exit 6; fi\n" +
+				"for a in \"$@\"; do url=\"$a\"; done\n" +
+				"case \"$url\" in\n" +
+				"*api.ipify.org*) f=\"" + binDir + "/ipify\" ;;\n" +
+				"*checkip.amazonaws.com*) f=\"" + binDir + "/checkip\" ;;\n" +
+				"*) exit 6 ;;\n" +
+				"esac\n" +
+				"[ -s \"$f\" ] || exit 22\n" +
+				"cat \"$f\"\n"
+			require.NoError(t, os.WriteFile(filepath.Join(binDir, "curl"), []byte(curl), 0o755)) //nolint:gosec // the stub must be executable
+
+			props := filepath.Join(dir, "server.properties")
+			require.NoError(t, os.WriteFile(props, []byte(tt.properties), 0o600))
+			scriptPath := filepath.Join(dir, "minectl-bedrock-public-ip")
+			require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o600))
+
+			cmd := exec.Command("sh", scriptPath) //nolint:gosec // runs the test script from a temp directory
+			cmd.Env = append(os.Environ(),
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"MINECTL_SERVER_PROPERTIES="+props,
+				"MINECTL_PUBLIC_IP_RETRY_DELAY=0",
+			)
+			if tt.rounds != "" {
+				cmd.Env = append(cmd.Env, "MINECTL_PUBLIC_IP_ROUNDS="+tt.rounds)
+			}
+			if tt.urls != "" {
+				cmd.Env = append(cmd.Env, "MINECTL_PUBLIC_IP_URLS="+tt.urls)
+			}
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			require.NoError(t, cmd.Run(), "stderr: %s", stderr.String())
+
+			got, err := os.ReadFile(props) //nolint:gosec // path is in a test temp directory
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+
+			assert.Equal(t, "minectl: server-udp-ports="+tt.wantValue+"\n", stdout.String())
+			if tt.failFirst > 0 {
+				assert.Contains(t, stderr.String(), "retrying in 0s")
+			}
+			switch {
+			case tt.warning:
+				assert.Contains(t, stderr.String(), "warning")
+			case tt.failFirst > 0:
+				assert.NotContains(t, stderr.String(), "warning")
+			default:
+				assert.Empty(t, stderr.String())
+			}
+		})
+	}
+}
+
+// writeStub writes the output of a stubbed lookup service.
+func writeStub(t *testing.T, dir, name, content string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 }
 
 // Helper for config template tests

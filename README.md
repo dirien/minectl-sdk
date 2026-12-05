@@ -9,6 +9,20 @@ SDK for every minectl product
 
 ## Breaking changes
 
+### v0.24.0
+
+- **Bedrock `server.properties`**: The default `server-udp-ports` value changed from `<server port>` to `<public_ip>:<server port>:<server port>`.
+  - A `server-udp-ports` value that you set yourself is kept
+  - You can use the `<public_ip>` placeholder in your own `server-udp-ports` value too
+  - The placeholder is resolved on the server before every start. The script `/usr/local/bin/minectl-bedrock-public-ip` runs as `ExecStartPre` of `minecraft.service` and writes the result to `server.properties`
+  - **External dependency**: The script gets the public IPv4 address from third-party services. On every start it sends an outbound HTTPS request, first to `https://api.ipify.org` and then to `https://checkip.amazonaws.com` if the first one fails. Each request has a 5 second timeout
+  - To use other services, set `MINECTL_PUBLIC_IP_URLS` to a space-separated list of URLs that return the plain IPv4 address. The URLs are tried in order. For example, with a systemd drop-in: `Environment="MINECTL_PUBLIC_IP_URLS=https://ifconfig.me/ip https://api.ipify.org"`
+  - The script sends a plain GET with no headers. Metadata endpoints that need a token do not work. For example, the AWS endpoint `http://169.254.169.254/latest/meta-data/public-ipv4` returns `401` on instances that require IMDSv2 (`HttpTokens=required`). If you list such an endpoint, keep a public service after it as a fallback
+  - The script rewrites the `server-udp-ports` line from the value set at provisioning on every start, so hand edits to that line in `/minecraft/server.properties` are lost on the next restart. To change it, edit the `RAW=` line in `/usr/local/bin/minectl-bedrock-public-ip`, or reprovision with a new `server-udp-ports` value
+  - When every service fails, the script waits and tries again, up to 6 rounds 5 seconds apart. This covers a reboot where the network is not fully up yet. `MINECTL_PUBLIC_IP_ROUNDS` and `MINECTL_PUBLIC_IP_RETRY_DELAY` override the round count and the delay in seconds. With the script, `minecraft.service` waits for `network-online.target` and sets `TimeoutStartSec=180`; raise it with a drop-in if you raise the retry settings
+  - If no lookup returns an IPv4 address, the script drops the placeholder, logs a warning, and starts the server with `server-udp-ports=<server port>:<server port>`
+  - The lookup returns the address that the server uses for outgoing traffic. This matches the player-facing IP on every cloud provider that minectl creates. With a separate NAT gateway or egress IP, set `server-udp-ports` yourself
+
 ### v0.23.0
 
 - **Bedrock firewall**: Bedrock servers on Civo now get a TCP rule and a UDP rule on the configured server port instead of the fixed UDP range `19132-19133`.
