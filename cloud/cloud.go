@@ -12,21 +12,20 @@ import (
 
 // CloudProvider mapping cloud provider from short name to full name
 var cloudProvider = map[string]string{
-	"do":        "DigitalOcean",
-	"civo":      "Civo",
-	"scaleway":  "Scaleway",
-	"hetzner":   "Hetzner",
-	"akamai":    "Akamai Connected Cloud",
-	"ovh":       "OVHcloud",
-	"gce":       "Google Compute Engine",
-	"vultr":     "vultr",
-	"azure":     "Azure",
-	"oci":       "Oracle Cloud Infrastructure",
-	"aws":       "Amazon Web Services",
-	"vexxhost":  "VEXXHOST",
-	"exoscale":  "Exoscale",
-	"multipass": "Ubuntu Multipass",
-	"fuga":      "Fuga Cloud",
+	"do":       "DigitalOcean",
+	"civo":     "Civo",
+	"scaleway": "Scaleway",
+	"hetzner":  "Hetzner",
+	"akamai":   "Akamai Connected Cloud",
+	"ovh":      "OVHcloud",
+	"gce":      "Google Compute Engine",
+	"vultr":    "vultr",
+	"azure":    "Azure",
+	"oci":      "Oracle Cloud Infrastructure",
+	"aws":      "Amazon Web Services",
+	"vexxhost": "VEXXHOST",
+	"exoscale": "Exoscale",
+	"fuga":     "Fuga Cloud",
 }
 
 // GetCloudProviderFullName returns the full name for a cloud provider code.

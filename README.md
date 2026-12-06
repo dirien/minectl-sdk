@@ -11,6 +11,11 @@ SDK for every minectl product
 
 ### v0.24.0
 
+- **Removed Ubuntu Multipass provider**: The `cloud/multipass` package and the `model.ProviderMultipass` constant are removed.
+  - `"multipass"` is no longer a valid `spec.server.cloud` value
+  - `cloud.GetCloudProviderFullName("multipass")` now returns an empty string
+  - The `SSHPublicKey` field of `template.CreateUpdateTemplateArgs` is removed. Only the Multipass cloud-init branch read it. Other providers still pass the SSH key through their own APIs
+
 - **Bedrock `server.properties`**: The default `server-udp-ports` value changed from `<server port>` to `<public_ip>:<server port>:<server port>`.
   - A `server-udp-ports` value that you set yourself is kept
   - You can use the `<public_ip>` placeholder in your own `server-udp-ports` value too

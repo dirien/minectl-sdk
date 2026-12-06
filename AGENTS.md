@@ -46,7 +46,6 @@
 │   ├── fuga/            # Fuga Cloud (OpenStack-based)
 │   ├── gce/             # Google Compute Engine
 │   ├── hetzner/         # Hetzner Cloud
-│   ├── multipass/       # Ubuntu Multipass (local)
 │   ├── oci/             # Oracle Cloud Infrastructure
 │   ├── openstack/       # Generic OpenStack
 │   ├── ovh/             # OVHcloud
