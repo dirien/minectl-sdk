@@ -15,6 +15,7 @@ SDK for every minectl product
   - `"multipass"` is no longer a valid `spec.server.cloud` value
   - `cloud.GetCloudProviderFullName("multipass")` now returns an empty string
   - The `SSHPublicKey` field of `template.CreateUpdateTemplateArgs` is removed. Only the Multipass cloud-init branch read it. Other providers still pass the SSH key through their own APIs
+  - **Migration**: Move Multipass servers to another provider. Remove `SSHPublicKey` from any `template.CreateUpdateTemplateArgs` literal and remove references to `model.ProviderMultipass` and `cloud/multipass`
 
 - **Bedrock `server.properties`**: The default `server-udp-ports` value changed from `<server port>` to `<public_ip>:<server port>:<server port>`.
   - A `server-udp-ports` value that you set yourself is kept
@@ -27,6 +28,7 @@ SDK for every minectl product
   - When every service fails, the script waits and tries again, up to 6 rounds 5 seconds apart. This covers a reboot where the network is not fully up yet. `MINECTL_PUBLIC_IP_ROUNDS` and `MINECTL_PUBLIC_IP_RETRY_DELAY` override the round count and the delay in seconds. With the script, `minecraft.service` waits for `network-online.target` and sets `TimeoutStartSec=180`; raise it with a drop-in if you raise the retry settings
   - If no lookup returns an IPv4 address, the script drops the placeholder, logs a warning, and starts the server with `server-udp-ports=<server port>:<server port>`
   - The lookup returns the address that the server uses for outgoing traffic. This matches the player-facing IP on every cloud provider that minectl creates. With a separate NAT gateway or egress IP, set `server-udp-ports` yourself
+  - **Migration**: To keep the v0.23.0 behavior, set `server-udp-ports=<server port>` in your server properties. A value without the `<public_ip>` placeholder installs no lookup script and sends no outbound requests
 
 ### v0.23.0
 
